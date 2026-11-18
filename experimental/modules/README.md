@@ -49,9 +49,21 @@ To change one, edit the file, bump `version` in `_module.cue` (a published versi
 
 A definition's parameters only reach objects that definition renders. The Helm releases in the nested Application are not rendered by a definition, so moving a setting there means redesigning how that release is installed.
 
+## A running module does not mean Substrate works
+
+- A module installs its files in tiers, and each tier counts as done once Kubernetes **accepts** the objects. It does not wait for them to start working.
+- The real install (the Helm charts, Postgres and the setup Jobs) sits inside one nested Application object. For the module, creating that object is enough to count as done.
+- So the module Applications (`module-<name>`, `module-<name>-deploy`) can reach `running` while a chart such as `substrate-crds` is failing inside the nested Application.
+- Deploying `kagent` right after `agent-substrate` reports `running` can start it before Substrate's database is ready.
+- **Check the nested Applications**, not only the module ones: `kubectl -n vela-system get applications` and look at `agent-substrate` and `kagent`. `create-kind-cluster1.12.sh` waits on both, and on `agent-substrate` before it deploys `kagent`.
+
+An addon has no such gap. `vela addon enable` installs one Application whose components are the charts and Jobs, so its health is the install's health.
+
 ## Other things we hit
 
 - **No waiting inside a tier.** The nested Application keeps what the addon had: `dependsOn`, Helm `wait`, Jobs.
+- **A nested Application inherits the tier's bookkeeping.** The tier stamps its own labels and annotations on every object it applies, for example `trait.oam.dev/resource: objects-11` and `app.oam.dev/last-applied-configuration`. An Application passes its labels down to what it renders, so every Helm-rendered object then claimed the same output key, and the `helmchart` step failed with `outputs."objects-11".apiVersion: conflicting values "v1" and "apiextensions.k8s.io/v1"`. The nested Applications set `filter.oam.dev/label-keys` and `filter.oam.dev/annotation-keys` to stop that.
+- **Definitions are applied before the charts' CRDs exist.** A definition that names its workload kind (`attributes.workload.definition`) is rejected at admission until the CRD is there. Since the definitions tier never waits for the Helm releases, the definitions use `autodetects.core.oam.dev`.
 - **Namespaces are their own tier.** A tier dry-runs every object before applying any, so a namespace and objects in it cannot share a tier. Module-level `auxiliary/` is tier 1, `vN/auxiliary/` is tier 2.
 - **Objects without a namespace get `vela-system`.** Cluster-scoped objects are fine, since the API server drops it.
 - **Module order is manual.** Nothing declares that `kagent` needs `agent-substrate`; deploy them in that order.

@@ -28,6 +28,12 @@ vela module deploy kagent --registry modules
 
 No parameters. Chart version `1.0.1`, provider `openAI` and model `gpt-5-mini` are fixed in `20-application.yaml`.
 
+## Limitations
+
+- **`pods/exec` for the database setup.** The setup Job runs `psql` inside the Postgres pod through `kubectl exec`, so a Role in `ate-system` grants `pods/exec` (create) to the Job's ServiceAccount. It stays after setup. A TLS admin client in a one-time Job would avoid it.
+- The shared Postgres and snapshot store come from `agent-substrate`, including its default `rustfsadmin` credentials.
+- No install parameters: settings are fixed text (see [Modules vs addons](../README.md)).
+
 ## Not verified
 
 Parsing, rendering and `vela module publish --dry-run` pass. It has not been installed on a cluster. The `agent` definition defaults `apiVersion` to `api.kagent.dev/v1alpha3`, taken from DeepWiki rather than the 1.0.1 chart, so check it against the installed CRD.

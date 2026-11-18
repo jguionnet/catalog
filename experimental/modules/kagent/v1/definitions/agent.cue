@@ -3,10 +3,9 @@
 "agent": {
 	type:        "component"
 	description: "Creates a kagent Agent in the application namespace."
-	attributes: workload: definition: {
-		apiVersion: "api.kagent.dev/v1alpha3"
-		kind:       "Agent"
-	}
+	// Autodetect: the CRD comes from a chart installed after the definitions, and
+	// a fixed workload type is rejected at admission until the CRD exists.
+	attributes: workload: type: "autodetects.core.oam.dev"
 }
 
 template: {
