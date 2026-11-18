@@ -28,6 +28,14 @@ vela module deploy agent-substrate --registry modules
 - No parameters. A module has none, so the addon defaults are fixed in `20-application.yaml` (chart repo `oci://ghcr.io/kagent-dev/substrate/helm`, version `1.0.0`, the kagent controller as owner and database client). Edit the file and bump `version` in `_module.cue` to change them.
 - Disabling removes the namespaces and with them the database and generated keys, as the addon did.
 
+## Limitations
+
+- **Default snapshot-store credentials.** The bootstrap script creates `kagent-rustfs-credentials` with the chart defaults (`rustfsadmin` for both keys). Only the chart's NetworkPolicies limit who can reach rustfs in `ate-system`. Generate random keys before using this beyond a spike.
+- The certificate authorities expire after 365 days and nothing rotates them.
+- The database setup runs `psql` through `kubectl exec` from a Job, so a Role in `ate-system` grants `pods/exec`.
+- The Jobs are plain objects, so later steps wait through Helm's `wait`, not on Job completion.
+- No install parameters: settings are fixed text (see [Modules vs addons](../README.md)).
+
 ## Not verified
 
 Parsing, rendering and `vela module publish --dry-run` pass with a `vela` built from `master`. It has not been installed on a cluster. The `workerpool` definition passes the spec through unchecked.

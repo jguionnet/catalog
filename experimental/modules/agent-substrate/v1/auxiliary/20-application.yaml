@@ -4,6 +4,9 @@ kind: Application
 metadata:
   name: agent-substrate
   namespace: vela-system
+  annotations:
+    filter.oam.dev/label-keys: trait.oam.dev/resource,trait.oam.dev/type,app.oam.dev/resourceType,workload.oam.dev/type,app.oam.dev/app-revision-hash,oam.dev/render-hash,owner.oam.dev/kind,owner.oam.dev/name,owner.oam.dev/namespace,definition.oam.dev/module
+    filter.oam.dev/annotation-keys: app.oam.dev/last-applied-configuration,app.oam.dev/last-applied-time,definition.oam.dev/module-version
 spec:
   components:
     - name: substrate-bootstrap
