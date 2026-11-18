@@ -1,0 +1,33 @@
+# agent-substrate (module)
+
+[Agent Substrate](https://github.com/agent-substrate/substrate) as a KubeVela 1.12 module. This replaces the `experimental/addons/agent-substrate` addon, which targets 1.11-style addons.
+
+Needs KubeVela 1.12 with `featureGates.enableModuleComponent=true`, and Kubernetes 1.35 or later with the `ClusterTrustBundle`, `ClusterTrustBundleProjection` and `PodCertificateRequest` feature gates.
+
+## Layout
+
+| Path | Installs |
+| --- | --- |
+| `auxiliary/namespaces.yaml` | `ate-system` and `podcertificate-controller-system`. Its own tier, because KubeVela dry-runs every object of a tier before applying any. |
+| `v1/auxiliary/10-base.yaml` | RBAC and the script and SQL ConfigMaps for the bootstrap and database setup Jobs. |
+| `v1/auxiliary/20-application.yaml` | The `agent-substrate` Application in `vela-system`: key bootstrap Job, the four Helm charts, shared Postgres, database setup Job and its NetworkPolicy, ordered with `dependsOn`. |
+| `v1/definitions/workerpool.cue` | `agent-substrate/v1/workerpool`, a pass-through component that creates a Substrate `WorkerPool`. |
+
+A module tier only applies objects and reports healthy once they are accepted. The nested Application is what keeps the waiting and ordering the addon had (Helm `wait`, `dependsOn`).
+
+## Install
+
+```shell
+vela module registry add modules <oci-registry-url> --type oci
+vela module publish ./agent-substrate --registry modules
+vela module deploy agent-substrate --registry modules
+```
+
+## Differences from the addon
+
+- No parameters. A module has none, so the addon defaults are fixed in `20-application.yaml` (chart repo `oci://ghcr.io/kagent-dev/substrate/helm`, version `1.0.0`, the kagent controller as owner and database client). Edit the file and bump `version` in `_module.cue` to change them.
+- Disabling removes the namespaces and with them the database and generated keys, as the addon did.
+
+## Not verified
+
+Parsing, rendering and `vela module publish --dry-run` pass with a `vela` built from `master`. It has not been installed on a cluster. The `workerpool` definition passes the spec through unchecked.

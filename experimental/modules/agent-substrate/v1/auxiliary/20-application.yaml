@@ -1,0 +1,468 @@
+# Installs Agent Substrate in dependency order: key bootstrap, the four charts, shared Postgres and its setup.
+apiVersion: core.oam.dev/v1beta1
+kind: Application
+metadata:
+  name: agent-substrate
+  namespace: vela-system
+spec:
+  components:
+    - name: substrate-bootstrap
+      type: k8s-objects
+      properties:
+        objects:
+          - apiVersion: batch/v1
+            kind: Job
+            metadata:
+              name: substrate-bootstrap
+              namespace: ate-system
+            spec:
+              backoffLimit: 6
+              template:
+                spec:
+                  restartPolicy: OnFailure
+                  serviceAccountName: substrate-bootstrap
+                  initContainers:
+                    - name: generate
+                      image: alpine/openssl:3.5.4
+                      command:
+                        - sh
+                        - /scripts/gen-pools.sh
+                      env:
+                        - name: OUT
+                          value: /out
+                      volumeMounts:
+                        - name: scripts
+                          mountPath: /scripts
+                        - name: out
+                          mountPath: /out
+                  containers:
+                    - name: apply
+                      image: alpine/k8s:1.35.5
+                      command:
+                        - sh
+                        - /scripts/apply-pools.sh
+                      env:
+                        - name: OUT
+                          value: /out
+                      volumeMounts:
+                        - name: scripts
+                          mountPath: /scripts
+                        - name: out
+                          mountPath: /out
+                  volumes:
+                    - name: scripts
+                      configMap:
+                        name: substrate-bootstrap-scripts
+                    - name: out
+                      emptyDir: {}
+    - name: substrate-crds
+      type: helmchart
+      dependsOn:
+        - substrate-bootstrap
+      properties:
+        chart:
+          source: oci://ghcr.io/kagent-dev/substrate/helm/substrate-crds
+          version: 1.0.0
+        release:
+          name: substrate-crds
+          namespace: ate-system
+        options:
+          wait: true
+          timeout: 10m
+          createNamespace: false
+        values: {}
+    - name: substrate-podcert
+      type: helmchart
+      dependsOn:
+        - substrate-crds
+      properties:
+        chart:
+          source: oci://ghcr.io/kagent-dev/substrate/helm/substrate-podcert
+          version: 1.0.0
+        release:
+          name: substrate-podcert
+          namespace: podcertificate-controller-system
+        options:
+          wait: true
+          timeout: 10m
+          createNamespace: false
+        values:
+          postgresClients:
+            - kagent/kagent-controller=kagent_owner_user
+            - kagent/kagent-controller=kagent_readwrite_user
+    - name: postgres-setup
+      type: k8s-objects
+      dependsOn:
+        - substrate-podcert
+        - postgres
+      properties:
+        objects:
+          - apiVersion: batch/v1
+            kind: Job
+            metadata:
+              name: postgres-setup
+              namespace: ate-system
+            spec:
+              backoffLimit: 6
+              template:
+                spec:
+                  restartPolicy: OnFailure
+                  serviceAccountName: postgres-setup
+                  containers:
+                    - name: setup
+                      image: alpine/k8s:1.35.5
+                      command:
+                        - sh
+                        - -c
+                        - |-
+                          set -eu
+                          kubectl -n ate-system rollout status deployment/kagent-postgresql --timeout=5m
+                          { echo 'BEGIN;'; cat /sql/substrate-setup.sql; echo; echo 'COMMIT;'; } | \
+                          kubectl -n ate-system exec -i deployment/kagent-postgresql -c postgresql -- \
+                            psql --no-psqlrc --set=ON_ERROR_STOP=1 --username postgres --dbname kagent \
+                            --set=substrate_schema=substrate --set=substrate_owner_role=substrate_owner \
+                            --set=substrate_owner_user=substrate_owner_user --set=substrate_owner_password= \
+                            --set=substrate_readwrite_role=substrate_readwrite \
+                            --set=substrate_readwrite_user=substrate_readwrite_user --set=substrate_readwrite_password=
+                      volumeMounts:
+                        - name: sql
+                          mountPath: /sql
+                  volumes:
+                    - name: sql
+                      configMap:
+                        name: postgres-setup-sql
+    - name: postgres
+      type: k8s-objects
+      dependsOn:
+        - substrate-podcert
+      properties:
+        objects:
+          - apiVersion: v1
+            data:
+              pg_hba.conf: |-
+                local all all trust
+                hostssl all postgres all reject
+                hostssl kagent kagent_owner_user,kagent_readwrite_user,substrate_owner_user,substrate_readwrite_user all cert
+              postgresql.conf: |-
+                listen_addresses = '*'
+                ssl = on
+                ssl_cert_file = '/run/servicedns.podcert.ate.dev/credential-bundle.pem'
+                ssl_key_file = '/run/servicedns.podcert.ate.dev/credential-bundle.pem'
+                ssl_ca_file = '/run/postgres.podcert.ate.dev/trust-bundle.pem'
+                hba_file = '/etc/postgresql/pg_hba.conf'
+              reload-tls.sh: |-
+                set -eu
+                trap 'exit 0' TERM INT
+
+                CERT=/run/servicedns.podcert.ate.dev/credential-bundle.pem
+                CA=/run/postgres.podcert.ate.dev/trust-bundle.pem
+                reloaded=""
+                while true; do
+                  current="$(sha256sum "$CERT" "$CA" /etc/postgresql/pg_hba.conf)"
+                  if [ "$current" != "$reloaded" ] \
+                    && psql -U "$POSTGRES_USER" -d postgres -Atc 'SELECT pg_reload_conf()' >/dev/null 2>&1; then
+                    reloaded="$current"
+                  fi
+                  sleep 60 &
+                  wait $!
+                done
+            kind: ConfigMap
+            metadata:
+              name: kagent-postgresql
+              namespace: ate-system
+          - apiVersion: v1
+            kind: PersistentVolumeClaim
+            metadata:
+              name: kagent-postgresql
+              namespace: ate-system
+            spec:
+              accessModes:
+                - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 500Mi
+          - apiVersion: apps/v1
+            kind: Deployment
+            metadata:
+              labels:
+                app.kubernetes.io/component: database
+                app.kubernetes.io/instance: kagent
+                app.kubernetes.io/managed-by: kagent-cli
+                app.kubernetes.io/name: kagent
+              name: kagent-postgresql
+              namespace: ate-system
+            spec:
+              replicas: 1
+              selector:
+                matchLabels:
+                  app.kubernetes.io/component: database
+                  app.kubernetes.io/instance: kagent
+                  app.kubernetes.io/managed-by: kagent-cli
+                  app.kubernetes.io/name: kagent
+              strategy:
+                type: Recreate
+              template:
+                metadata:
+                  labels:
+                    app.kubernetes.io/component: database
+                    app.kubernetes.io/instance: kagent
+                    app.kubernetes.io/managed-by: kagent-cli
+                    app.kubernetes.io/name: kagent
+                spec:
+                  containers:
+                    - args:
+                        - -c
+                        - config_file=/etc/postgresql/postgresql.conf
+                      env:
+                        - name: POSTGRES_DB
+                          value: kagent
+                        - name: POSTGRES_USER
+                          value: postgres
+                        - name: POSTGRES_HOST_AUTH_METHOD
+                          value: trust
+                        - name: PGDATA
+                          value: /var/lib/postgresql/data/pgdata
+                      image: postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+                      imagePullPolicy: IfNotPresent
+                      livenessProbe:
+                        exec:
+                          command:
+                            - sh
+                            - -c
+                            - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+                        initialDelaySeconds: 20
+                        periodSeconds: 10
+                      name: postgresql
+                      ports:
+                        - containerPort: 5432
+                          name: postgresql
+                      readinessProbe:
+                        exec:
+                          command:
+                            - sh
+                            - -c
+                            - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+                        initialDelaySeconds: 5
+                        periodSeconds: 5
+                      resources:
+                        limits:
+                          cpu: 500m
+                          memory: 512Mi
+                        requests:
+                          cpu: 250m
+                          memory: 256Mi
+                      volumeMounts:
+                        - mountPath: /var/lib/postgresql/data
+                          name: data
+                        - mountPath: /etc/postgresql
+                          name: config
+                        - mountPath: /run/servicedns.podcert.ate.dev
+                          name: servicedns
+                          readOnly: true
+                        - mountPath: /run/postgres.podcert.ate.dev
+                          name: postgres-ca
+                          readOnly: true
+                        - mountPath: /var/run/postgresql
+                          name: socket
+                  initContainers:
+                    - command:
+                        - /bin/sh
+                        - /etc/postgresql/reload-tls.sh
+                      env:
+                        - name: POSTGRES_USER
+                          value: postgres
+                      image: postgres:18-alpine@sha256:9a8afca54e7861fd90fab5fdf4c42477a6b1cb7d293595148e674e0a3181de15
+                      name: tls-reloader
+                      resources:
+                        requests:
+                          cpu: 10m
+                          memory: 32Mi
+                      restartPolicy: Always
+                      securityContext:
+                        runAsUser: 70
+                      volumeMounts:
+                        - mountPath: /etc/postgresql
+                          name: config
+                        - mountPath: /run/servicedns.podcert.ate.dev
+                          name: servicedns
+                          readOnly: true
+                        - mountPath: /run/postgres.podcert.ate.dev
+                          name: postgres-ca
+                          readOnly: true
+                        - mountPath: /var/run/postgresql
+                          name: socket
+                  securityContext:
+                    fsGroup: 70
+                    fsGroupChangePolicy: OnRootMismatch
+                    seccompProfile:
+                      type: RuntimeDefault
+                  volumes:
+                    - name: data
+                      persistentVolumeClaim:
+                        claimName: kagent-postgresql
+                    - configMap:
+                        name: kagent-postgresql
+                      name: config
+                    - name: servicedns
+                      projected:
+                        defaultMode: 384
+                        sources:
+                          - podCertificate:
+                              credentialBundlePath: credential-bundle.pem
+                              keyType: ECDSAP256
+                              signerName: servicedns.podcert.ate.dev/identity
+                    - name: postgres-ca
+                      projected:
+                        sources:
+                          - clusterTrustBundle:
+                              labelSelector:
+                                matchLabels:
+                                  podcert.ate.dev/canarying: live
+                              path: trust-bundle.pem
+                              signerName: postgres.podcert.ate.dev/identity
+                    - emptyDir: {}
+                      name: socket
+          - apiVersion: v1
+            kind: Service
+            metadata:
+              name: kagent-postgresql
+              namespace: ate-system
+            spec:
+              ports:
+                - name: postgresql
+                  port: 5432
+                  targetPort: postgresql
+              selector:
+                app.kubernetes.io/component: database
+                app.kubernetes.io/instance: kagent
+                app.kubernetes.io/managed-by: kagent-cli
+                app.kubernetes.io/name: kagent
+          - apiVersion: v1
+            kind: Secret
+            metadata:
+              name: substrate-postgres-readwrite
+              namespace: ate-system
+            stringData:
+              readWriteConnectionString: postgresql://substrate_readwrite_user@kagent-postgresql.ate-system.svc:5432/kagent?sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem&sslcert=/run/postgres.podcert.ate.dev/substrate_readwrite_user.pem&sslkey=/run/postgres.podcert.ate.dev/substrate_readwrite_user.pem
+            type: Opaque
+          - apiVersion: v1
+            kind: Secret
+            metadata:
+              name: substrate-postgres-owner
+              namespace: ate-system
+            stringData:
+              ownerConnectionString: postgresql://substrate_owner_user@kagent-postgresql.ate-system.svc:5432/kagent?sslmode=verify-full&sslrootcert=/run/servicedns.podcert.ate.dev/trust-bundle.pem&sslcert=/run/postgres.podcert.ate.dev/substrate_owner_user.pem&sslkey=/run/postgres.podcert.ate.dev/substrate_owner_user.pem
+            type: Opaque
+    - name: postgres-network-policy
+      type: k8s-objects
+      properties:
+        objects:
+          - apiVersion: networking.k8s.io/v1
+            kind: NetworkPolicy
+            metadata:
+              name: shared-postgres
+              namespace: ate-system
+            spec:
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/component: database
+              policyTypes:
+                - Ingress
+              ingress:
+                - from:
+                    - podSelector:
+                        matchLabels:
+                          app: ate-api-server
+                    - namespaceSelector:
+                        matchLabels:
+                          ate.dev/database-access: "true"
+                  ports:
+                    - port: 5432
+                      protocol: TCP
+    - name: substrate-atelet
+      type: helmchart
+      dependsOn:
+        - substrate-podcert
+      properties:
+        chart:
+          source: oci://ghcr.io/kagent-dev/substrate/helm/substrate-atelet
+          version: 1.0.0
+        release:
+          name: substrate-atelet
+          namespace: ate-system
+        options:
+          wait: true
+          timeout: 10m
+          createNamespace: false
+        values:
+          ateApi:
+            authorization:
+              bootstrapOwners:
+                - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+                - system:serviceaccount:ate-system:ate-client
+          atenetRouter:
+            ingressAllowedSPIFFEIDs:
+              - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+          credentialProvider:
+            namespacePolicies:
+              - atespace: kagent
+                allowedNamespaces:
+                  - kagent
+          objectStore:
+            backend: s3
+            credentialsSecret: kagent-rustfs-credentials
+            endpoint: http://rustfs.ate-system.svc:9000
+            pathStyle: true
+            region: us-east-1
+          preview:
+            - PerTemplateSnapshotLocation
+            - GoldenEgressPolicy
+    - name: substrate
+      type: helmchart
+      dependsOn:
+        - substrate-atelet
+        - postgres-setup
+      properties:
+        chart:
+          source: oci://ghcr.io/kagent-dev/substrate/helm/substrate
+          version: 1.0.0
+        healthStatus:
+          - resource:
+              kind: Deployment
+              name: ate-api-server
+            condition:
+              type: Available
+          - resource:
+              kind: Deployment
+              name: ate-controller
+            condition:
+              type: Available
+        release:
+          name: substrate
+          namespace: ate-system
+        options:
+          wait: true
+          timeout: 10m
+          createNamespace: false
+        values:
+          ateApi:
+            authorization:
+              bootstrapOwners:
+                - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+                - system:serviceaccount:ate-system:ate-client
+          atelet:
+            enabled: false
+          atenetRouter:
+            ingressAllowedSPIFFEIDs:
+              - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+          credentialProvider:
+            namespacePolicies:
+              - atespace: kagent
+                allowedNamespaces:
+                  - kagent
+          postgres:
+            clientCertificates:
+              enabled: true
+          preview:
+            - PerTemplateSnapshotLocation
+            - GoldenEgressPolicy
