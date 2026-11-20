@@ -1,3 +1,12 @@
+# atenet-client: kubectl ate proxy requests a client certificate for this
+# ServiceAccount to reach actors through atenet-router (allowed in
+# ingressAllowedSPIFFEIDs in 00-application.yaml).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: atenet-client
+  namespace: ate-system
+---
 apiVersion: v1
 kind: ServiceAccount
 metadata:

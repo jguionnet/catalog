@@ -1,12 +1,10 @@
 # Installs Agent Substrate in dependency order: key bootstrap, the four charts, shared Postgres and its setup.
+# Keep this file first in the tier (00-): see the modules README.
 apiVersion: core.oam.dev/v1beta1
 kind: Application
 metadata:
   name: agent-substrate
   namespace: vela-system
-  annotations:
-    filter.oam.dev/label-keys: trait.oam.dev/resource,trait.oam.dev/type,app.oam.dev/resourceType,workload.oam.dev/type,app.oam.dev/app-revision-hash,oam.dev/render-hash,owner.oam.dev/kind,owner.oam.dev/name,owner.oam.dev/namespace,definition.oam.dev/module
-    filter.oam.dev/annotation-keys: app.oam.dev/last-applied-configuration,app.oam.dev/last-applied-time,definition.oam.dev/module-version
 spec:
   components:
     - name: substrate-bootstrap
@@ -406,6 +404,7 @@ spec:
           atenetRouter:
             ingressAllowedSPIFFEIDs:
               - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+              - spiffe://cluster.local/ns/ate-system/sa/atenet-client
           credentialProvider:
             namespacePolicies:
               - atespace: kagent
@@ -458,6 +457,7 @@ spec:
           atenetRouter:
             ingressAllowedSPIFFEIDs:
               - spiffe://cluster.local/ns/kagent/sa/kagent-controller
+              - spiffe://cluster.local/ns/ate-system/sa/atenet-client
           credentialProvider:
             namespacePolicies:
               - atespace: kagent

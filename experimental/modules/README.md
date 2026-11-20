@@ -18,7 +18,7 @@ Notes from moving `agent-substrate` and `kagent` from 1.11-style addons (`experi
 
 ## No install parameters
 
-**Modules take no install parameters, so moving the two addons over hard-codes the chart versions, database clients and other settings.** The values the addons exposed in `parameter.cue` are now fixed in each module's `v1/auxiliary/20-application.yaml`:
+**Modules take no install parameters, so moving the two addons over hard-codes the chart versions, database clients and other settings.** The values the addons exposed in `parameter.cue` are now fixed in each module's `v1/auxiliary/00-application.yaml`:
 
 | Module | Fixed values |
 | --- | --- |
@@ -59,10 +59,41 @@ A definition's parameters only reach objects that definition renders. The Helm r
 
 An addon has no such gap. `vela addon enable` installs one Application whose components are the charts and Jobs, so its health is the install's health.
 
+## Nesting an Application in a module: keep it first in its tier
+
+The Helm releases live in an Application nested in the module, and that Application has to be the first object of its tier. Otherwise its Helm steps fail.
+
+**Symptom.** The nested `agent-substrate` Application fails at its first chart, while the module Applications look fine:
+
+```text
+substrate-crds: apply.$returns.outputs."objects-11".apiVersion: conflicting values "v1" and "apiextensions.k8s.io/v1"
+```
+
+**Cause.**
+
+1. A tier is one `k8s-objects` component. Its first object is the component's workload; every later object is an output, and KubeVela stamps it with `trait.oam.dev/resource: objects-N` and `trait.oam.dev/type: AuxiliaryWorkload`. The module also stamps its own bookkeeping (`app.oam.dev/name: module-agent-substrate`, `app.oam.dev/last-applied-configuration` and so on).
+2. With `20-application.yaml` sorting after `10-base.yaml`, the nested Application was the 12th object, so it got `trait.oam.dev/resource: objects-11`.
+3. An Application passes its own labels down to everything it renders. Every object the `helmchart` component produced (the release ConfigMap and the CRDs) now carried `objects-11`, and KubeVela keys component outputs by that label. Two different objects claimed one key, and CUE refused to unify them.
+
+**What did not work: `filter.oam.dev/label-keys`.** An Application can list label keys not to pass down with `filter.oam.dev/label-keys` (and `filter.oam.dev/annotation-keys`). Annotating the live Application by hand fixed it, but shipping the annotations in the module file did not. vela-core strips the `filter.oam.dev/*` annotations from every object an Application renders (`DefaultFilterAnnots` in `apis/types/types.go`), so the outer tier removed them before the nested Application was created. A hand test on a live cluster can pass while the same annotations in a module file never arrive.
+
+**Fix.** The file is `v1/auxiliary/00-application.yaml`, so it sorts first and is the tier's workload. A workload gets no `trait.*` labels, so nothing collides. The remaining inherited labels (`app.oam.dev/resourceType: WORKLOAD`, `app.oam.dev/component` and so on) are harmless.
+
+**Verified** on a kind cluster with vela-core 1.12.0-alpha.1. After removing only the two `trait.*` labels from the nested Application and forcing a new revision, all eight `agent-substrate` steps succeeded and every pod in `ate-system` ran. Rendering both modules with the 1.12 module parser puts the Application at `objects[0]` of its tier.
+
+**Rules for nesting an Application in a module:**
+
+- One nested Application per tier, in the file that sorts first (`00-`).
+- Don't rely on `filter.oam.dev/*` annotations on objects a module installs; they are stripped.
+- A changed label only takes effect on a new revision: an annotation change alone does not re-render, and `vela workflow restart` reuses the old revision. Bump `app.oam.dev/publishVersion` when testing by hand.
+- To check a cluster, look at the labels the chart left: `kubectl -n ate-system get cm substrate-crds-helm-release -o jsonpath='{.metadata.labels.trait\.oam\.dev/resource}'` should print nothing.
+
+An addon never hits this: `vela addon enable` installs the charts as components of one Application, with nothing in between.
+
 ## Other things we hit
 
 - **No waiting inside a tier.** The nested Application keeps what the addon had: `dependsOn`, Helm `wait`, Jobs.
-- **A nested Application inherits the tier's bookkeeping.** The tier stamps its own labels and annotations on every object it applies, for example `trait.oam.dev/resource: objects-11` and `app.oam.dev/last-applied-configuration`. An Application passes its labels down to what it renders, so every Helm-rendered object then claimed the same output key, and the `helmchart` step failed with `outputs."objects-11".apiVersion: conflicting values "v1" and "apiextensions.k8s.io/v1"`. The nested Applications set `filter.oam.dev/label-keys` and `filter.oam.dev/annotation-keys` to stop that.
+- **A nested Application must be the first object in its tier.** See [above](#nesting-an-application-in-a-module-keep-it-first-in-its-tier).
 - **Definitions are applied before the charts' CRDs exist.** A definition that names its workload kind (`attributes.workload.definition`) is rejected at admission until the CRD is there. Since the definitions tier never waits for the Helm releases, the definitions use `autodetects.core.oam.dev`.
 - **Namespaces are their own tier.** A tier dry-runs every object before applying any, so a namespace and objects in it cannot share a tier. Module-level `auxiliary/` is tier 1, `vN/auxiliary/` is tier 2.
 - **Objects without a namespace get `vela-system`.** Cluster-scoped objects are fine, since the API server drops it.
