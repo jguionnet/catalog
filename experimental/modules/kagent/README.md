@@ -10,7 +10,7 @@ Deploy the `agent-substrate` module first: this module's database setup Job and 
 | --- | --- |
 | `auxiliary/namespaces.yaml` | The `kagent` namespace. |
 | `v1/auxiliary/10-base.yaml` | RBAC and the SQL ConfigMap for the database setup. |
-| `v1/auxiliary/20-application.yaml` | The `kagent` Application: database setup Job, then the `kagent-crds` and `kagent` charts. |
+| `v1/auxiliary/00-application.yaml` | The `kagent` Application: database setup Job, then the `kagent-crds` and `kagent` charts. |
 | `v1/definitions/agent.cue` | `kagent/v1/agent`, a pass-through component that creates a kagent `Agent`. |
 
 ## Model API key
@@ -26,7 +26,7 @@ vela module deploy kagent --registry modules
 
 ## Differences from the addon
 
-No parameters. Chart version `1.0.1`, provider `openAI` and model `gpt-5-mini` are fixed in `20-application.yaml`.
+No parameters. Chart version `1.0.1`, provider `openAI` and model `gpt-5-mini` are fixed in `00-application.yaml`.
 
 ## Limitations
 
