@@ -30,9 +30,10 @@ vela module deploy agent-substrate --registry modules
 
 ## Limitations
 
-- **Default snapshot-store credentials.** The bootstrap script creates `kagent-rustfs-credentials` with the chart defaults (`rustfsadmin` for both keys). Only the chart's NetworkPolicies limit who can reach rustfs in `ate-system`. Generate random keys before using this beyond a spike.
+- **Snapshot-store credentials are not rotated.** Since 0.3.0 the bootstrap Job generates random keys into `kagent-rustfs-credentials` (read by the atelet chart) and copies them into `substrate-rustfs-values`, which the `substrate` chart reads through `valuesFrom`. An install upgraded from 0.2.0 keeps its existing keys, the chart defaults (`rustfsadmin`). To rotate (not tested), delete both Secrets and the `substrate-bootstrap-2` Job, let the Application recreate the Job, then restart the atelet pods.
 - The certificate authorities expire after 365 days and nothing rotates them.
-- The database setup runs `psql` through `kubectl exec` from a Job, so a Role in `ate-system` grants `pods/exec`.
+- The database setup runs `psql` through `kubectl exec` from a Job, so a Role in `ate-system` grants `pods/exec`. Since 0.3.0 Postgres is a StatefulSet and the Role names its one pod, `kagent-postgresql-0`. The Role stays after setup.
+- A Job's pod template cannot change, so a Job is renamed when its scripts or command change (`substrate-bootstrap-2`, `postgres-setup-2`). The upgrade then runs the new Job and removes the old one.
 - The Jobs are plain objects, so later steps wait through Helm's `wait`, not on Job completion.
 - No install parameters: settings are fixed text (see [Modules vs addons](../README.md)).
 

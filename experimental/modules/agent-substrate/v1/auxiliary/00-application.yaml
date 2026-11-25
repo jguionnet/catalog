@@ -11,10 +11,12 @@ spec:
       type: k8s-objects
       properties:
         objects:
+          # A Job's pod template cannot change. Rename the Job when its scripts or
+          # command change, so an upgrade runs the new one.
           - apiVersion: batch/v1
             kind: Job
             metadata:
-              name: substrate-bootstrap
+              name: substrate-bootstrap-2
               namespace: ate-system
             spec:
               backoffLimit: 6
@@ -101,7 +103,7 @@ spec:
           - apiVersion: batch/v1
             kind: Job
             metadata:
-              name: postgres-setup
+              name: postgres-setup-2
               namespace: ate-system
             spec:
               backoffLimit: 6
@@ -117,9 +119,16 @@ spec:
                         - -c
                         - |-
                           set -eu
-                          kubectl -n ate-system rollout status deployment/kagent-postgresql --timeout=5m
+                          # The Role only allows get and exec on this one pod.
+                          pod=kagent-postgresql-0
+                          tries=0
+                          until [ "$(kubectl -n ate-system get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; do
+                            tries=$((tries + 1))
+                            [ "$tries" -le 150 ] || { echo "$pod is not ready after 5m" >&2; exit 1; }
+                            sleep 2
+                          done
                           { echo 'BEGIN;'; cat /sql/substrate-setup.sql; echo; echo 'COMMIT;'; } | \
-                          kubectl -n ate-system exec -i deployment/kagent-postgresql -c postgresql -- \
+                          kubectl -n ate-system exec -i "$pod" -c postgresql -- \
                             psql --no-psqlrc --set=ON_ERROR_STOP=1 --username postgres --dbname kagent \
                             --set=substrate_schema=substrate --set=substrate_owner_role=substrate_owner \
                             --set=substrate_owner_user=substrate_owner_user --set=substrate_owner_password= \
@@ -182,8 +191,10 @@ spec:
               resources:
                 requests:
                   storage: 500Mi
+          # A StatefulSet so the pod name is fixed (kagent-postgresql-0) and the
+          # setup Jobs' pods/exec permission can name it.
           - apiVersion: apps/v1
-            kind: Deployment
+            kind: StatefulSet
             metadata:
               labels:
                 app.kubernetes.io/component: database
@@ -200,8 +211,7 @@ spec:
                   app.kubernetes.io/instance: kagent
                   app.kubernetes.io/managed-by: kagent-cli
                   app.kubernetes.io/name: kagent
-              strategy:
-                type: Recreate
+              serviceName: kagent-postgresql
               template:
                 metadata:
                   labels:
@@ -446,6 +456,10 @@ spec:
           wait: true
           timeout: 10m
           createNamespace: false
+        # rustfs.accessKey and rustfs.secretKey, written by the bootstrap Job.
+        valuesFrom:
+          - kind: Secret
+            name: substrate-rustfs-values
         values:
           ateApi:
             authorization:

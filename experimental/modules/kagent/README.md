@@ -30,8 +30,8 @@ No parameters. Chart version `1.0.1`, provider `openAI` and model `gpt-5-mini` a
 
 ## Limitations
 
-- **`pods/exec` for the database setup.** The setup Job runs `psql` inside the Postgres pod through `kubectl exec`, so a Role in `ate-system` grants `pods/exec` (create) to the Job's ServiceAccount. It stays after setup. A TLS admin client in a one-time Job would avoid it.
-- The shared Postgres and snapshot store come from `agent-substrate`, including its default `rustfsadmin` credentials.
+- **`pods/exec` for the database setup.** The setup Job runs `psql` inside the Postgres pod through `kubectl exec`, so a Role in `ate-system` grants `pods/exec` (create) to the Job's ServiceAccount. Since 0.3.0 the Role names the one Postgres pod, `kagent-postgresql-0`, so this needs `agent-substrate` 0.3.0 or later (Postgres as a StatefulSet). It stays after setup. A TLS admin client in a one-time Job would avoid it.
+- The shared Postgres and snapshot store come from `agent-substrate`, which generates the snapshot store's keys.
 - No install parameters: settings are fixed text (see [Modules vs addons](../README.md)).
 
 ## Not verified
