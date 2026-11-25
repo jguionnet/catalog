@@ -113,10 +113,20 @@ data:
     ensure "$PODCERT" pod-identity-ca-pool tls
     ensure "$PODCERT" postgres-ca-pool tls
 
-    # The object store credentials the atelet and rustfs charts read. Chart defaults.
-    if ! kubectl get secret -n "$ATE" kagent-rustfs-credentials >/dev/null 2>&1; then
-        kubectl create secret generic kagent-rustfs-credentials -n "$ATE" \
-            --from-literal=AWS_ACCESS_KEY_ID=rustfsadmin --from-literal=AWS_SECRET_ACCESS_KEY=rustfsadmin
+    # Object store keys, random per install. The atelet chart reads this Secret.
+    ensure "$ATE" kagent-rustfs-credentials generic AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+
+    # The substrate chart takes the same keys as Helm values (rustfs.accessKey and
+    # rustfs.secretKey), so copy them from the live Secret into a values Secret
+    # the substrate component reads through valuesFrom. An install that already
+    # has kagent-rustfs-credentials keeps its keys.
+    if ! kubectl get secret -n "$ATE" substrate-rustfs-values >/dev/null 2>&1; then
+        umask 077
+        kubectl get secret -n "$ATE" kagent-rustfs-credentials -o json \
+            | jq '{rustfs: {accessKey: (.data.AWS_ACCESS_KEY_ID | @base64d), secretKey: (.data.AWS_SECRET_ACCESS_KEY | @base64d)}}' \
+            > "$OUT/rustfs-values.yaml"
+        kubectl create secret generic substrate-rustfs-values -n "$ATE" --from-file=values.yaml="$OUT/rustfs-values.yaml"
+        rm -f "$OUT/rustfs-values.yaml"
     fi
 
     # ate-api-authentication: trust the cluster's service account issuer.
@@ -185,6 +195,11 @@ data:
     printf '{"keys":[{"kty":"EC","crv":"P-256","x":"%s","y":"%s","kid":"1","alg":"ES256","use":"sig"}]}' \
         "$(b64url "$dir/x.bin")" "$(b64url "$dir/y.bin")" > "$dir/jwks"
     rm -f "$dir/key.pem" "$dir/key.der" "$dir/xy.bin" "$dir/x.bin" "$dir/y.bin"
+
+    # kagent-rustfs-credentials: random object store keys, hex so they need no quoting.
+    dir="$OUT/kagent-rustfs-credentials"; mkdir -p "$dir"
+    openssl rand -hex 16 | tr -d '\n' > "$dir/AWS_ACCESS_KEY_ID"
+    openssl rand -hex 32 | tr -d '\n' > "$dir/AWS_SECRET_ACCESS_KEY"
     echo "generated: $(ls "$OUT" | tr '\n' ' ')"
 kind: ConfigMap
 metadata:
@@ -207,23 +222,19 @@ rules:
       - ""
     resources:
       - pods
+    resourceNames:
+      - kagent-postgresql-0
     verbs:
       - get
-      - list
+  # exec only into the Postgres pod (a StatefulSet, so the name is fixed).
   - apiGroups:
       - ""
     resources:
       - pods/exec
+    resourceNames:
+      - kagent-postgresql-0
     verbs:
       - create
-  - apiGroups:
-      - apps
-    resources:
-      - deployments
-    verbs:
-      - get
-      - list
-      - watch
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
