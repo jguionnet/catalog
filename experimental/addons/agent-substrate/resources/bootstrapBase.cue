@@ -110,6 +110,49 @@ bootstrapBase: {
 					},
 				]
 			},
+			// The Helm values Secret with the object store keys goes in the Application's
+			// namespace. create cannot be limited by name; get and patch are.
+			{
+				apiVersion: "rbac.authorization.k8s.io/v1"
+				kind: "Role"
+				metadata: {
+					name: "substrate-bootstrap-values"
+					namespace: "vela-system"
+				}
+				rules: [
+					{
+						apiGroups: [""]
+						resources: ["secrets"]
+						resourceNames: ["substrate-rustfs-values"]
+						verbs: ["get", "patch"]
+					},
+					{
+						apiGroups: [""]
+						resources: ["secrets"]
+						verbs: ["create"]
+					},
+				]
+			},
+			{
+				apiVersion: "rbac.authorization.k8s.io/v1"
+				kind: "RoleBinding"
+				metadata: {
+					name: "substrate-bootstrap-values"
+					namespace: "vela-system"
+				}
+				roleRef: {
+					apiGroup: "rbac.authorization.k8s.io"
+					kind: "Role"
+					name: "substrate-bootstrap-values"
+				}
+				subjects: [
+					{
+						kind: "ServiceAccount"
+						name: "substrate-bootstrap"
+						namespace: "ate-system"
+					},
+				]
+			},
 			{
 				apiVersion: "v1"
 				data: {
@@ -121,6 +164,7 @@ bootstrapBase: {
 						OUT="${OUT:-/out}"
 						ATE=ate-system
 						PODCERT=podcertificate-controller-system
+						VALUES_NS=vela-system
 
 						# ensure <namespace> <name> <type> <key>...   (each key is a file in $OUT/<name>)
 						ensure() {
@@ -147,11 +191,23 @@ bootstrapBase: {
 						ensure "$PODCERT" pod-identity-ca-pool tls
 						ensure "$PODCERT" postgres-ca-pool tls
 
-						# The object store credentials the atelet and rustfs charts read. Chart defaults.
-						if ! kubectl get secret -n "$ATE" kagent-rustfs-credentials >/dev/null 2>&1; then
-						    kubectl create secret generic kagent-rustfs-credentials -n "$ATE" \
-						        --from-literal=AWS_ACCESS_KEY_ID=rustfsadmin --from-literal=AWS_SECRET_ACCESS_KEY=rustfsadmin
-						fi
+						# Object store keys, random per install. The atelet chart reads this Secret.
+						ensure "$ATE" kagent-rustfs-credentials generic AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+
+						# The substrate chart takes the same keys as Helm values (rustfs.accessKey and
+						# rustfs.secretKey), so copy them from the live Secret into a values Secret
+						# the substrate component reads through valuesFrom. It lives in the
+						# Application's namespace: KubeVela reads valuesFrom sources only from there.
+						# An install that already has kagent-rustfs-credentials keeps its keys. The
+						# copy is always rewritten from the live Secret: it outlives the ate-system
+						# namespace, so after a disable and enable it would hold the old keys.
+						umask 077
+						kubectl get secret -n "$ATE" kagent-rustfs-credentials -o json \
+						    | jq '{rustfs: {accessKey: (.data.AWS_ACCESS_KEY_ID | @base64d), secretKey: (.data.AWS_SECRET_ACCESS_KEY | @base64d)}}' \
+						    > "$OUT/rustfs-values.yaml"
+						kubectl create secret generic substrate-rustfs-values -n "$VALUES_NS" --from-file=values.yaml="$OUT/rustfs-values.yaml" \
+						    --dry-run=client -o json | kubectl apply -f -
+						rm -f "$OUT/rustfs-values.yaml"
 
 						# ate-api-authentication: trust the cluster's service account issuer.
 						if ! kubectl get configmap -n "$ATE" ate-api-authentication >/dev/null 2>&1; then
@@ -220,6 +276,11 @@ bootstrapBase: {
 						printf '{"keys":[{"kty":"EC","crv":"P-256","x":"%s","y":"%s","kid":"1","alg":"ES256","use":"sig"}]}' \
 						    "$(b64url "$dir/x.bin")" "$(b64url "$dir/y.bin")" > "$dir/jwks"
 						rm -f "$dir/key.pem" "$dir/key.der" "$dir/xy.bin" "$dir/x.bin" "$dir/y.bin"
+
+						# kagent-rustfs-credentials: random object store keys, hex so they need no quoting.
+						dir="$OUT/kagent-rustfs-credentials"; mkdir -p "$dir"
+						openssl rand -hex 16 | tr -d '\n' > "$dir/AWS_ACCESS_KEY_ID"
+						openssl rand -hex 32 | tr -d '\n' > "$dir/AWS_SECRET_ACCESS_KEY"
 						echo "generated: $(ls "$OUT" | tr '\n' ' ')"
 						"""#
 				}

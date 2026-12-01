@@ -15,6 +15,7 @@ _helm: {
 	_values:  {...}
 	_deps:    [...string]
 	_health:  [...{...}] | *[]
+	_valuesFrom: [...{...}] | *[]
 	name:     _name
 	type:     "helmchart"
 	dependsOn: _deps
@@ -33,6 +34,9 @@ _helm: {
 			createNamespace: false
 		}
 		values: _values
+		if len(_valuesFrom) > 0 {
+			valuesFrom: _valuesFrom
+		}
 		if len(_health) > 0 {
 			healthStatus: _health
 		}
@@ -69,7 +73,7 @@ output: {
 				apiVersion: "batch/v1"
 				kind:       "Job"
 				metadata: {
-					name:      "substrate-bootstrap"
+					name:      "substrate-bootstrap-2"
 					namespace: _ate
 				}
 				spec: {
@@ -109,7 +113,7 @@ output: {
 				apiVersion: "batch/v1"
 				kind:       "Job"
 				metadata: {
-					name:      "postgres-setup"
+					name:      "postgres-setup-2"
 					namespace: _ate
 				}
 				spec: {
@@ -122,9 +126,16 @@ output: {
 							image: parameter.kubectlImage
 							command: ["sh", "-c", #"""
 								set -eu
-								kubectl -n ate-system rollout status deployment/kagent-postgresql --timeout=5m
+								# The Role only allows get and exec on this one pod.
+								pod=kagent-postgresql-0
+								tries=0
+								until [ "$(kubectl -n ate-system get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; do
+								  tries=$((tries + 1))
+								  [ "$tries" -le 150 ] || { echo "$pod is not ready after 5m" >&2; exit 1; }
+								  sleep 2
+								done
 								{ echo 'BEGIN;'; cat /sql/substrate-setup.sql; echo; echo 'COMMIT;'; } | \
-								kubectl -n ate-system exec -i deployment/kagent-postgresql -c postgresql -- \
+								kubectl -n ate-system exec -i "$pod" -c postgresql -- \
 								  psql --no-psqlrc --set=ON_ERROR_STOP=1 --username postgres --dbname kagent \
 								  --set=substrate_schema=substrate --set=substrate_owner_role=substrate_owner \
 								  --set=substrate_owner_user=substrate_owner_user --set=substrate_owner_password= \
@@ -184,6 +195,9 @@ output: {
 				atelet: enabled: false
 				postgres: clientCertificates: enabled: true
 			}
+			// rustfs.accessKey and rustfs.secretKey, written by the bootstrap Job. KubeVela
+			// reads valuesFrom sources only from the Application's namespace.
+			_valuesFrom: [{kind: "Secret", name: "substrate-rustfs-values", namespace: "vela-system"}]
 			_health: [
 				{resource: {kind: "Deployment", name: "ate-api-server"}, condition: type: "Available"},
 				{resource: {kind: "Deployment", name: "ate-controller"}, condition: type: "Available"},

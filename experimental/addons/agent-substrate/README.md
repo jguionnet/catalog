@@ -40,6 +40,7 @@ vela addon enable experimental/agent-substrate
 ## Limitations
 
 - The certificate authorities expire after 365 days and nothing rotates them.
-- The snapshot store uses the chart default credentials (`rustfsadmin`).
-- The database setup runs `kubectl exec` into the database pod from a Job.
+- The snapshot store keys are generated once by the bootstrap Job and kept on reruns.
+- Do not upgrade a 0.1.0 install in place. 0.2.0 turns the database from a Deployment into a StatefulSet on the same volume, so the old and new pods would both claim it, and 0.1.0 keeps its `rustfsadmin` keys. Disable both addons and enable them again (this deletes the data).
+- The database setup runs `kubectl exec` from a Job. Its Role only allows that on the database pod, `kagent-postgresql-0`.
 - The Jobs are plain objects, so later steps wait through Helm's `wait` rather than on Job completion.

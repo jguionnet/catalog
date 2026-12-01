@@ -7,7 +7,7 @@ parameter: {
 	defaultProvider: *"openAI" | string
 	// +usage=Default model name for the OpenAI provider.
 	openAIModel: *"gpt-5-mini" | string
-	// +usage=Name of a Secret in the kagent namespace whose values.yaml key holds chart values such as providers.openAI.apiKey. Keep it out of Git (External Secrets, Sealed Secrets).
+	// +usage=Name of a Secret in the vela-system namespace (where the addon Application is) whose values.yaml key holds chart values such as providers.openAI.apiKey. Keep it out of Git (External Secrets, Sealed Secrets).
 	valuesSecret: *"kagent-provider-values" | string
 	// +usage=Substrate worker image for the default WorkerPool (gVisor sandbox class).
 	workerImage: *"ghcr.io/kagent-dev/substrate/ateworker-gvisor:v1.0.0" | string

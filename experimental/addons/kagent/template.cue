@@ -52,7 +52,7 @@ output: {
 				apiVersion: "batch/v1"
 				kind:       "Job"
 				metadata: {
-					name:      "kagent-db-setup"
+					name:      "kagent-db-setup-2"
 					namespace: "ate-system"
 				}
 				spec: {
@@ -65,9 +65,16 @@ output: {
 							image: parameter.kubectlImage
 							command: ["sh", "-c", #"""
 								set -eu
-								kubectl -n ate-system rollout status deployment/kagent-postgresql --timeout=5m
+								# The Role only allows get and exec on this one pod.
+								pod=kagent-postgresql-0
+								tries=0
+								until [ "$(kubectl -n ate-system get pod "$pod" -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null)" = True ]; do
+								  tries=$((tries + 1))
+								  [ "$tries" -le 150 ] || { echo "$pod is not ready after 5m" >&2; exit 1; }
+								  sleep 2
+								done
 								{ echo 'BEGIN;'; cat /sql/kagent-setup.sql; echo; echo 'COMMIT;'; } | \
-								kubectl -n ate-system exec -i deployment/kagent-postgresql -c postgresql -- \
+								kubectl -n ate-system exec -i "$pod" -c postgresql -- \
 								  psql --no-psqlrc --set=ON_ERROR_STOP=1 --username postgres --dbname kagent \
 								  --set=kagent_schema=kagent --set=kagent_owner_role=kagent_owner \
 								  --set=kagent_owner_user=kagent_owner_user --set=kagent_owner_password= \
@@ -107,8 +114,9 @@ output: {
 					workerImage: parameter.workerImage
 				}
 			}
-			// The model API key comes from a Secret managed outside Git.
-			_valuesFrom: [{kind: "Secret", name: parameter.valuesSecret, namespace: "kagent", key: "values.yaml", optional: true}]
+			// The model API key comes from a Secret managed outside Git. It is in the
+			// Application's namespace: KubeVela reads valuesFrom sources only from there.
+			_valuesFrom: [{kind: "Secret", name: parameter.valuesSecret, namespace: "vela-system", key: "values.yaml", optional: true}]
 		},
 	]
 }

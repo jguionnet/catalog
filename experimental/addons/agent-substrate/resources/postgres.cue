@@ -68,7 +68,9 @@ postgres: {
 			},
 			{
 				apiVersion: "apps/v1"
-				kind: "Deployment"
+				// A StatefulSet so the pod name is fixed (kagent-postgresql-0) and the
+				// setup Jobs' pods/exec permission can name it.
+				kind: "StatefulSet"
 				metadata: {
 					labels: {
 						"app.kubernetes.io/component": "database"
@@ -89,9 +91,7 @@ postgres: {
 							"app.kubernetes.io/name": "kagent"
 						}
 					}
-					strategy: {
-						type: "Recreate"
-					}
+					serviceName: "kagent-postgresql"
 					template: {
 						metadata: {
 							labels: {

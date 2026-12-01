@@ -19,10 +19,10 @@ vela addon enable experimental/kagent
 
 ## Model provider key
 
-The key must not be in Git. Put chart values in a Secret in the `kagent` namespace, managed with External Secrets or Sealed Secrets:
+The key must not be in Git. Put chart values in a Secret in the `vela-system` namespace (KubeVela reads `valuesFrom` sources only from the Application's namespace), managed with External Secrets or Sealed Secrets:
 
 ```shell
-kubectl create secret generic kagent-provider-values -n kagent \
+kubectl create secret generic kagent-provider-values -n vela-system \
   --from-file=values.yaml=provider-values.yaml   # providers.openAI.apiKey: ...
 ```
 

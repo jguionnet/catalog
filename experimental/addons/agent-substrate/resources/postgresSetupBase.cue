@@ -31,11 +31,14 @@ postgresSetupBase: {
 						resources: [
 							"pods",
 						]
+						resourceNames: [
+							"kagent-postgresql-0",
+						]
 						verbs: [
 							"get",
-							"list",
 						]
 					},
+					// exec only into the Postgres pod (a StatefulSet, so the name is fixed).
 					{
 						apiGroups: [
 							"",
@@ -43,21 +46,11 @@ postgresSetupBase: {
 						resources: [
 							"pods/exec",
 						]
+						resourceNames: [
+							"kagent-postgresql-0",
+						]
 						verbs: [
 							"create",
-						]
-					},
-					{
-						apiGroups: [
-							"apps",
-						]
-						resources: [
-							"deployments",
-						]
-						verbs: [
-							"get",
-							"list",
-							"watch",
 						]
 					},
 				]
