@@ -31,7 +31,25 @@ vela addon enable experimental/agent-substrate
 | `ingressAllowedSPIFFEIDs` | kagent controller | Identities allowed to send traffic to actors |
 | `credentialNamespaces` | `kagent` | Namespaces the credential provider may read Secrets from |
 | `databaseClients` | kagent controller | Database clients, as `namespace/serviceAccount=databaseUser` |
+| `imageCredentialProviderBinDir`, `imageCredentialProviderConfig` | empty | Host paths of the node's kubelet image credential provider. Set both so atelet can pull actor and skill images from a private registry |
 | `opensslImage`, `kubectlImage` | pinned | Images for the bootstrap and database Jobs |
+
+## Private registries
+
+atelet pulls actor and skill images itself, with no registry credentials by default. An
+image in a private registry then fails with `could not pull image`, and the kagent Agent
+that uses it stays at `ActorTemplateRetrying`. Point atelet at the node's kubelet
+credential provider to fix it. On EKS with Amazon Linux 2023 nodes:
+
+```bash
+vela addon enable experimental/agent-substrate \
+  imageCredentialProviderBinDir=/etc/eks/image-credential-provider \
+  imageCredentialProviderConfig=/etc/eks/image-credential-provider/config.json
+```
+
+The node role still needs pull access to the repository. Leave both empty on nodes
+without a provider, such as Kind: atelet mounts the paths from the host and will not start
+if they are missing.
 
 ## Disabling deletes the data
 

@@ -187,6 +187,15 @@ output: {
 					pathStyle:         true
 					region:            "us-east-1"
 				}
+				// atelet pulls actor and skill images itself. Without the node's kubelet
+				// credential provider it has no registry credentials, and a private
+				// image fails with "could not pull image".
+				if parameter.imageCredentialProviderBinDir != "" && parameter.imageCredentialProviderConfig != "" {
+					atelet: {
+						imageCredentialProviderBinDir: parameter.imageCredentialProviderBinDir
+						imageCredentialProviderConfig: parameter.imageCredentialProviderConfig
+					}
+				}
 			}
 		},
 		_helm & {
