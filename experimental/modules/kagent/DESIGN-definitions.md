@@ -109,11 +109,14 @@ Needed in every namespace that runs agents. Parameters: `type` (`kagent`, `claud
 | Name | Applies to | Does | How |
 | --- | --- | --- | --- |
 | `egress` | `agent` | Lets the agent's runtime reach outside origins, with a credential injected by Substrate | Writes an EgressPolicy named `<component>-egress` as an extra output and patches `spec.egressPolicyRefs` with `+patchKey=name` |
+| `worker` | `workerpool` (agent-substrate module) | Lets kagent place agents on the pool's workers | Patches the WorkerPool's `metadata.labels` with `kagent.dev/worker-pool-name` and `kagent.dev/worker-pool-namespace`; no parameters |
 | `mcp-endpoint` | `webservice` and other Deployment/StatefulSet components | Registers the component's own Service as a RemoteMCPServer, so an MCP server deployed with KubeVela becomes an agent tool in one line | Extra output: RemoteMCPServer at `http://<component>.<namespace>.svc:<port><path>`; health `Accepted=True` |
 
 `egress` parameters: `destinations: [...{origin, header?, prefix?, secret?: {name, key}}]`. The CRD forbids optional credentials and some headers, and both rules are written into the trait.
 
 `mcp-endpoint` parameters: `port` (required), `path` (`/mcp`), `protocol`, `description` (required), `allowedNamespaces`. The trait's health has to include the RemoteMCPServer, or the component reports healthy before kagent has accepted it (skills pitfall 18).
+
+`worker` exists because kagent finds workers by labels, not by the pool reference. For a Harness that names a pool, kagent's actor template selects workers whose labels are `kagent.dev/worker-pool-name=<pool>` and `kagent.dev/worker-pool-namespace=<namespace>` (`workerSelectorForPool`, kagent 1.0.1 `go/core/internal/substrate/actor_template.go`). Substrate gives each worker the labels of its WorkerPool's metadata, not of its pod template (`workersync`, substrate 1.0.0). The chart sets both labels on `kagent-default`. A pool without them starts its workers, but no kagent agent is placed on them and nothing reports why. The labels are kagent's convention, so they live in this module as a trait, and agent-substrate's `workerpool` stays generic. The pool does not need its own ServiceAccount: when `serviceAccount` is unset, Substrate creates and uses `ateworker`.
 
 #### Not traits
 
@@ -131,7 +134,8 @@ spec:
   components:
     - name: team-a-pool
       type: workerpool            # agent-substrate module
-      properties: {...}
+      traits:
+        - type: worker            # kagent places agents by these labels
     - name: kagent-default
       type: harness
       dependsOn: [team-a-pool]

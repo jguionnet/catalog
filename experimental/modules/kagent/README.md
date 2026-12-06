@@ -27,8 +27,9 @@ Each writes one kagent `api.kagent.dev/v1alpha3` object, with parameters checked
 | `harness` | component | Harness (`kagent`, `claude` or `codex`; no bring-your-own image) | always (no status) |
 | `egress` | trait on `agent` | EgressPolicy `<component>-egress`, added to the Agent's `egressPolicyRefs` | always (no status) |
 | `mcp-endpoint` | trait on `webservice` | RemoteMCPServer for the component's own Service | `Accepted=True` |
+| `worker` | trait on agent-substrate's `workerpool` | the labels kagent selects workers by, on the WorkerPool | the pool's own health |
 
-An Agent's Harness, AgentTemplates and EgressPolicies, and the Harness's WorkerPool, must be in the Agent's namespace. kagent resolves those references only there. A ModelConfig or RemoteMCPServer in another namespace works only when its `allowedNamespaces` admits the Agent's namespace. The chart creates its Harnesses, WorkerPool and default ModelConfig only in `kagent`. So an Application elsewhere brings its own `harness`, a `workerpool` (agent-substrate module) and a `model`. [DESIGN-definitions.md](DESIGN-definitions.md) has the reasoning.
+An Agent's Harness, AgentTemplates and EgressPolicies, and the Harness's WorkerPool, must be in the Agent's namespace. kagent resolves those references only there. A ModelConfig or RemoteMCPServer in another namespace works only when its `allowedNamespaces` admits the Agent's namespace. The chart creates its Harnesses, WorkerPool and default ModelConfig only in `kagent`. So an Application elsewhere brings its own `harness`, a `workerpool` (agent-substrate module) with the `worker` trait, and a `model`. Without the trait the pool's workers start but kagent places no agent on them. [DESIGN-definitions.md](DESIGN-definitions.md) has the reasoning.
 
 The rules the CRDs enforce with CEL (one prompt source, one auth method, provider settings only for the selected provider, and others) are repeated in the definitions, so `vela dry-run` refuses a bad Application with the reason, for example `undefined field: "systemPrompt and systemPromptFrom cannot both be set"`. CUE cannot raise an error of its own, so a failed check looks up a field that does not exist, and the field name is the message.
 
@@ -38,7 +39,7 @@ The rules the CRDs enforce with CEL (one prompt source, one auth method, provide
 uv run --no-project --with pyyaml python3 tests/run_tests.py [filter]
 ```
 
-`tests/render/<case>/app.yaml` goes through `vela dry-run --offline`. The output has to contain `expected.yaml`, or the run has to fail with each line of `error.txt`. `tests/health/*.yaml` evaluates a definition's `healthPolicy` with `cue` against a status. These tests prove the templates and the CUE-side checks. Admission (the CRDs' own CEL) and the controller are not exercised.
+`tests/render/<case>/app.yaml` goes through `vela dry-run --offline`, with this module's definitions and agent-substrate's (for `worker` on a `workerpool`). The output has to contain `expected.yaml`, or the run has to fail with each line of `error.txt`. `tests/health/*.yaml` evaluates a definition's `healthPolicy` with `cue` against a status, and its `customStatus` message when the case gives one. The runner is shared with agent-substrate: [`../tests/definition_tests.py`](../tests/definition_tests.py). These tests prove the templates and the CUE-side checks. Admission (the CRDs' own CEL) and the controller are not exercised.
 
 ## Model API key
 

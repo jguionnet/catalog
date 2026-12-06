@@ -11,9 +11,34 @@ Needs KubeVela 1.12 with `featureGates.enableModuleComponent=true`, and Kubernet
 | `auxiliary/namespaces.yaml` | `ate-system` and `podcertificate-controller-system`. Its own tier, because KubeVela dry-runs every object of a tier before applying any. |
 | `v1/auxiliary/10-base.yaml` | RBAC and the script and SQL ConfigMaps for the bootstrap and database setup Jobs, and the `atenet-client` ServiceAccount: `kubectl ate proxy` requests a client certificate for it, and `atenet-router` admits its SPIFFE ID (since 0.2.0). |
 | `v1/auxiliary/00-application.yaml` | The `agent-substrate` Application in `vela-system`: key bootstrap Job, the four Helm charts, shared Postgres, database setup Job and its NetworkPolicy, ordered with `dependsOn`. |
-| `v1/definitions/workerpool.cue` | `agent-substrate/v1/workerpool`, a pass-through component that creates a Substrate `WorkerPool`. |
+| `v1/definitions/workerpool.cue` | `agent-substrate/v1/workerpool`, a Substrate `WorkerPool` (see below). |
 
 A module tier only applies objects and reports healthy once they are accepted. The nested Application is what keeps the waiting and ordering the addon had (Helm `wait`, `dependsOn`).
+
+## The workerpool component
+
+Writes one `ate.dev/v1` WorkerPool, with parameters checked against the substrate 1.0.0 CRD. Agents can only use a pool in their own namespace, so every namespace with agents needs one.
+
+| Parameter | Default | Becomes |
+| --- | --- | --- |
+| `replicas` | `1` | `spec.replicas` |
+| `sandboxClass` | `gvisor` (or `microvm`) | the one `spec.sandboxClasses` entry; cannot change after creation |
+| `sandboxConfig` | unset: the class's default SandboxConfig | `configRef.name` |
+| `workerImage` | `ghcr.io/kagent-dev/substrate/ateworker-<sandboxClass>:v1.0.0` | `spec.workerImage` |
+| `podLabels`, `podAnnotations`, `resources`, `nodeSelector`, `tolerations`, `nodeAffinity`, `priorityClassName` | unset | `spec.template` |
+| `serviceAccount` | unset: Substrate creates and uses `ateworker` | `spec.template.serviceAccountName` (must exist) |
+
+`vela dry-run` refuses a pool name over 63 characters, a `workerImage` built for the other sandbox class (`ateworker-microvm` with `gvisor`), and pod label or annotation keys in `ate.dev`. Healthy once the sandbox class resolved to a SandboxConfig (condition `Resolved`) and `readyReplicas` reached `replicas`; the status message says which.
+
+`podLabels` go on the worker pods. The WorkerPool's own labels (`metadata.labels`, set with a trait) are the ones Substrate copies to the registered workers, and the ones schedulers select by. For kagent, the kagent module's `worker` trait sets them.
+
+### Tests
+
+```shell
+uv run --no-project --with pyyaml python3 tests/run_tests.py [filter]
+```
+
+Render cases in `tests/render/`, health cases in `tests/health/`, run by the runner shared with the kagent module ([`../tests/definition_tests.py`](../tests/definition_tests.py)). They prove the template and its checks; the CRD's admission rules and the controller are not exercised.
 
 ## Install
 
@@ -39,4 +64,4 @@ vela module deploy agent-substrate --registry modules
 
 ## Not verified
 
-Parsing, rendering and `vela module publish --dry-run` pass with a `vela` built from `master`. It has not been installed on a cluster. The `workerpool` definition passes the spec through unchecked.
+Parsing, rendering and `vela module publish --dry-run` pass with a `vela` built from `master`. It has not been installed on a cluster. The `workerpool` definition passes its render and health tests and `vela def vet`; it has not been applied to a cluster.
