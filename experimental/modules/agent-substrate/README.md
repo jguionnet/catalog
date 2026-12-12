@@ -1,8 +1,8 @@
-# agent-substrate (module)
+# agent-substrate (crate)
 
-[Agent Substrate](https://github.com/agent-substrate/substrate) as a KubeVela 1.12 module. This replaces the `experimental/addons/agent-substrate` addon, which targets 1.11-style addons.
+[Agent Substrate](https://github.com/agent-substrate/substrate) as a KubeVela 1.12 crate (needs 1.12.0-alpha.4 or later). This replaces the `experimental/addons/agent-substrate` addon, which targets 1.11-style addons.
 
-Needs KubeVela 1.12 with `featureGates.enableModuleComponent=true`, and Kubernetes 1.35 or later with the `ClusterTrustBundle`, `ClusterTrustBundleProjection` and `PodCertificateRequest` feature gates.
+Needs KubeVela 1.12.0-alpha.4 or later with `featureGates.enableCrateComponent=true`, and Kubernetes 1.35 or later with the `ClusterTrustBundle`, `ClusterTrustBundleProjection` and `PodCertificateRequest` feature gates.
 
 ## Layout
 
@@ -13,7 +13,7 @@ Needs KubeVela 1.12 with `featureGates.enableModuleComponent=true`, and Kubernet
 | `v1/auxiliary/00-application.yaml` | The `agent-substrate` Application in `vela-system`: key bootstrap Job, the four Helm charts, shared Postgres, database setup Job and its NetworkPolicy, ordered with `dependsOn`. |
 | `v1/definitions/workerpool.cue` | `agent-substrate/v1/workerpool`, a Substrate `WorkerPool` (see below). |
 
-A module tier only applies objects and reports healthy once they are accepted. The nested Application is what keeps the waiting and ordering the addon had (Helm `wait`, `dependsOn`).
+A crate tier only applies objects and reports healthy once they are accepted. The nested Application is what keeps the waiting and ordering the addon had (Helm `wait`, `dependsOn`).
 
 ## The workerpool component
 
@@ -30,7 +30,7 @@ Writes one `ate.dev/v1` WorkerPool, with parameters checked against the substrat
 
 `vela dry-run` refuses a pool name over 63 characters, a `workerImage` built for the other sandbox class (`ateworker-microvm` with `gvisor`), and pod label or annotation keys in `ate.dev`. Healthy once the sandbox class resolved to a SandboxConfig (condition `Resolved`) and `readyReplicas` reached `replicas`; the status message says which.
 
-`podLabels` go on the worker pods. The WorkerPool's own labels (`metadata.labels`, set with a trait) are the ones Substrate copies to the registered workers, and the ones schedulers select by. For kagent, the kagent module's `worker` trait sets them.
+`podLabels` go on the worker pods. The WorkerPool's own labels (`metadata.labels`, set with a trait) are the ones Substrate copies to the registered workers, and the ones schedulers select by. For kagent, the kagent crate's `worker` trait sets them.
 
 ### Tests
 
@@ -38,19 +38,19 @@ Writes one `ate.dev/v1` WorkerPool, with parameters checked against the substrat
 uv run --no-project --with pyyaml python3 tests/run_tests.py [filter]
 ```
 
-Render cases in `tests/render/`, health cases in `tests/health/`, run by the runner shared with the kagent module ([`../tests/definition_tests.py`](../tests/definition_tests.py)). They prove the template and its checks; the CRD's admission rules and the controller are not exercised.
+Render cases in `tests/render/`, health cases in `tests/health/`, run by the runner shared with the kagent crate ([`../tests/definition_tests.py`](../tests/definition_tests.py)). They prove the template and its checks; the CRD's admission rules and the controller are not exercised.
 
 ## Install
 
 ```shell
-vela module registry add modules <oci-registry-url> --type oci
-vela module publish ./agent-substrate --registry modules
-vela module deploy agent-substrate --registry modules
+vela crate registry add crates <oci-registry-url>
+vela crate publish ./agent-substrate --registry crates
+vela crate deploy agent-substrate --registry crates
 ```
 
 ## Differences from the addon
 
-- No parameters. A module has none, so the addon defaults are fixed in `00-application.yaml` (chart repo `oci://ghcr.io/kagent-dev/substrate/helm`, version `1.0.0`, the kagent controller as owner and database client). Edit the file and bump `version` in `_module.cue` to change them.
+- No parameters. The crate declares none, so the addon defaults are fixed in `00-application.yaml` (chart repo `oci://ghcr.io/kagent-dev/substrate/helm`, version `1.0.0`, the kagent controller as owner and database client). Edit the file and bump `version` in `_crate.cue` to change them.
 - Disabling removes the namespaces and with them the database and generated keys, as the addon did.
 
 ## Limitations
@@ -60,8 +60,8 @@ vela module deploy agent-substrate --registry modules
 - The database setup runs `psql` through `kubectl exec` from a Job, so a Role in `ate-system` grants `pods/exec`. Since 0.3.0 Postgres is a StatefulSet and the Role names its one pod, `kagent-postgresql-0`. The Role stays after setup.
 - A Job's pod template cannot change, so a Job is renamed when its scripts or command change (`substrate-bootstrap-2`, `postgres-setup-2`). The upgrade then runs the new Job and removes the old one.
 - The Jobs are plain objects, so later steps wait through Helm's `wait`, not on Job completion.
-- No install parameters: settings are fixed text (see [Modules vs addons](../README.md)).
+- No install parameters: settings are fixed text (see [Crates vs addons](../README.md)).
 
 ## Not verified
 
-Parsing, rendering and `vela module publish --dry-run` pass with a `vela` built from `master`. It has not been installed on a cluster. The `workerpool` definition passes its render and health tests and `vela def vet`; it has not been applied to a cluster.
+`vela crate deploy --dry-run` renders with vela 1.12.0-alpha.4. It has not been installed on a cluster. The `workerpool` definition passes its render and health tests and `vela def vet`; it has not been applied to a cluster.
