@@ -1,0 +1,1 @@
+secret and actorJwt are alternatives; set one

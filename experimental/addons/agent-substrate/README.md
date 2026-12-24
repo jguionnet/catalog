@@ -47,7 +47,7 @@ It refuses to touch an existing cluster with the same name unless you pass `--re
 | `bootstrapOwners` | kagent controller, `ate-client` | Principals that own the install |
 | `ingressAllowedSPIFFEIDs` | kagent controller | Identities allowed to send traffic to actors |
 | `credentialNamespaces` | `kagent` | Namespaces the credential provider may read Secrets from |
-| `databaseClients` | kagent controller | Database clients, as `namespace/serviceAccount=databaseUser`. The database admits only `kagent_owner_user` and `kagent_readwrite_user` |
+| `databaseClients` | kagent controller | Database clients, as `namespace/serviceAccount=databaseUser`. Keep the two defaults, which kagent needs. For another user, create the PostgreSQL role yourself; its namespace needs the label `ate.dev/database-access: "true"` |
 | `imageCredentialProviderBinDir`, `imageCredentialProviderConfig` | empty | Host paths of the node's kubelet image credential provider. Set both so atelet can pull actor and skill images from a private registry |
 | `opensslImage`, `kubectlImage` | pinned by digest | Images for the bootstrap and database Jobs. The kubectl default is 1.36, within the version skew of Kubernetes 1.35 to 1.37 |
 

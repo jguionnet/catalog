@@ -1,5 +1,11 @@
 package main
 
+import "strings"
+
+// Database users beyond the four that Substrate and kagent bring, from databaseClients.
+_extraDatabaseUsers: [for c in parameter.databaseClients let u = strings.Split(c, "=")[1] if u != "kagent_owner_user" && u != "kagent_readwrite_user" {u}]
+_databaseUsers: strings.Join(["kagent_owner_user", "kagent_readwrite_user", "substrate_owner_user", "substrate_readwrite_user", for u in _extraDatabaseUsers {u}], ",")
+
 postgres: {
 	name: "postgres"
 	type: "k8s-objects"
@@ -14,7 +20,7 @@ postgres: {
 					"pg_hba.conf": #"""
 						local all all trust
 						hostssl all postgres all reject
-						hostssl kagent kagent_owner_user,kagent_readwrite_user,substrate_owner_user,substrate_readwrite_user all cert
+						hostssl kagent \#(_databaseUsers) all cert
 						"""#
 					"postgresql.conf": #"""
 						listen_addresses = '*'

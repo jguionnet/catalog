@@ -1,12 +1,13 @@
 // Lets a kagent Agent's runtime reach outside origins (api.kagent.dev/v1alpha3
 // EgressPolicy, checked against the kagent 1.1.0 CRD). Writes an EgressPolicy named
 // <component>-egress and adds it to the Agent's egressPolicyRefs. A credential is
-// injected at egress from a Secret; the agent never sees it. Uses the destinations'
+// injected at egress, from a Secret or as a JWT that names the running agent
+// (actorJwt); the agent never sees it. Uses the destinations'
 // rules, so it needs kagent 1.1 or later; the authentication field it replaces is
 // deprecated there.
 "kagent-egress": {
 	type:        "trait"
-	description: "Lets a kagent agent reach the given origins, optionally with a header whose value Substrate injects from a Secret."
+	description: "Lets a kagent agent reach the given origins, optionally with a header whose value Substrate injects: from a Secret, or a JWT that names the agent."
 	labels: "definition.oam.dev/provides": "egress"
 	attributes: {
 		podDisruptive:      false
@@ -18,8 +19,9 @@ template: {
 	_name: "\(context.name)-egress"
 	_fail: {}
 	_checks: [
-		for d in parameter.destinations if d.secret == _|_ && (d.header != _|_ || d.prefix != _|_) {_fail["header and prefix need a secret"]},
-		for d in parameter.destinations if d.secret != _|_ && d.origin =~ #"\*"# {_fail["a wildcard origin cannot take a secret"]},
+		for d in parameter.destinations if d.secret == _|_ && d.actorJwt == _|_ && (d.header != _|_ || d.prefix != _|_) {_fail["header and prefix need a secret or actorJwt"]},
+		for d in parameter.destinations if d.secret != _|_ && d.actorJwt != _|_ {_fail["secret and actorJwt are alternatives; set one"]},
+		for d in parameter.destinations if (d.secret != _|_ || d.actorJwt != _|_) && d.origin =~ #"\*"# {_fail["a wildcard origin cannot take a credential"]},
 		for d in parameter.destinations if d.header != _|_ if d.header =~ "(?i)^(host|connection|content-length|transfer-encoding|te|trailer|upgrade|keep-alive|proxy-authorization|proxy-authenticate|cookie)$" {_fail["header \(d.header) cannot carry an egress credential"]},
 	]
 
@@ -39,6 +41,13 @@ template: {
 					secretKeyRef: d.secret
 				}]
 			}
+			if d.actorJwt != _|_ {
+				rules: [{
+					header: *d.header | "Authorization"
+					prefix: *d.prefix | "Bearer "
+					actorJwt: d.actorJwt
+				}]
+			}
 		}]
 	}
 
@@ -51,14 +60,21 @@ template: {
 		destinations: [...close({
 			// +usage=Scheme, lower-case DNS host and optional port, with no path, query or fragment, for example https://api.github.com. A leading *. matches one label.
 			origin: string & =~#"^https?://(\*\.([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)+|([a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?\.)*)[a-z]([-a-z0-9]{0,61}[a-z0-9])?(:([1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5]))?$"# & =~"^.{1,270}$"
-			// +usage=Header the credential goes in. Defaults to Authorization when secret is set.
+			// +usage=Header the credential goes in. Defaults to Authorization when secret or actorJwt is set.
 			header?: string & =~"^[!#$%&'*+.^_|~0-9A-Za-z-]+$" & =~"^.{1,256}$"
-			// +usage=Text put before the credential, for example "Bearer ".
+			// +usage=Text put before the credential, for example "Bearer ", which is the default with actorJwt.
 			prefix?: string
 			// +usage=Secret in this namespace and key holding the credential.
 			secret?: close({
 				name: string & !=""
 				key:  string & !=""
+			})
+			// +usage=Send a short-lived JWT that Substrate signs for the running agent, instead of a Secret. The destination has to verify it.
+			actorJwt?: close({
+				// +usage=Who the token is for. The destination should refuse a token that does not name it.
+				audiences: [...(string & !="")] & [_, ...]
+				// +usage=Lifetime in seconds, 300 to 3600.
+				expirationSeconds?: int & >=300 & <=3600
 			})
 		})] & [_, ...]
 	})

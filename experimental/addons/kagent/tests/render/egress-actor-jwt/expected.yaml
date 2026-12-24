@@ -1,0 +1,11 @@
+count: 2
+objects:
+  - kind: Agent
+    metadata: {name: sre}
+    spec: {egressPolicyRefs: [{name: sre-egress}]}
+  - kind: EgressPolicy
+    metadata: {name: sre-egress, namespace: kagent}
+    spec:
+      destinations:
+        - origin: http://route.brokers.svc.cluster.local:8080
+          rules: [{header: Authorization, prefix: "Bearer ", actorJwt: {audiences: [github-broker, kagent-agent-info], expirationSeconds: 900}}]

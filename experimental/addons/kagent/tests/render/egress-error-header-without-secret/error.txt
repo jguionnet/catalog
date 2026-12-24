@@ -1,1 +1,1 @@
-header and prefix need a secret
+header and prefix need a secret or actorJwt
