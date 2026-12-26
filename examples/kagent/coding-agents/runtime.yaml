@@ -18,3 +18,9 @@ spec:
         type: claude
         workerPool: kagent-default
         snapshotLocation: s3://ate-snapshots/coding-agents/
+        env:
+          # A run ends when the agent stops calling tools. A command Claude Code moved to the
+          # background is lost then, and its result with it, so every command stays in front.
+          - {name: CLAUDE_CODE_DISABLE_BACKGROUND_TASKS, value: "1"}
+          # Ten minutes for a command that sets no timeout itself (default: two), for slow tests.
+          - {name: BASH_DEFAULT_TIMEOUT_MS, value: "600000"}
